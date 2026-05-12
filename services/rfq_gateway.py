@@ -11,16 +11,53 @@ FIX 4.4 Four-Step Dialogue (Section 3.3):
   Step 2: Quote          (35=S) -- MMs respond with firm prices
   Step 3: New Order Single (35=D) -- system accepts best quote(s)
   Step 4: Execution Report (35=8) -- MM confirms settlement
+
+Two FIX engine backends:
+  - Manual: pipe-delimited tag=value strings via utils.fix_utils (default)
+  - QuickFIX: via QuickFIX library services.fix_engine (pass engine='quickfix')
 """
 from datetime import datetime, timezone
 from decimal import Decimal
+from typing import Literal
 
 from database.models import QuoteHistory, QuoteStatus
-from utils.fix_utils import (
-    build_quote_request, build_quote, build_new_order_single,
-    build_execution_report, new_id, SIDE_SELL
-)
 import config
+
+# Default imports for backward compatibility
+from utils.fix_utils import (
+    build_quote_request as _manual_build_quote_request,
+    build_quote as _manual_build_quote,
+    build_new_order_single as _manual_build_new_order_single,
+    build_execution_report as _manual_build_execution_report,
+    new_id as _manual_new_id,
+    SIDE_SELL,
+)
+
+_FIX_ENGINE: Literal["manual", "quickfix"] = "manual"
+
+
+def use_quickfix():
+    """Switch FIX engine to QuickFIX. May raise ImportError if quickfix not installed."""
+    global _FIX_ENGINE, build_quote_request, build_quote, build_new_order_single
+    global build_execution_report, new_id
+    from services.fix_engine import (
+        build_quote_request, build_quote, build_new_order_single,
+        build_execution_report, new_id,
+    )
+    _FIX_ENGINE = "quickfix"
+
+
+def get_fix_engine() -> str:
+    return _FIX_ENGINE
+
+
+# Module-level aliases so class methods reference the current engine.
+# use_quickfix() replaces these with the QuickFIX versions.
+build_quote_request = _manual_build_quote_request
+build_quote = _manual_build_quote
+build_new_order_single = _manual_build_new_order_single
+build_execution_report = _manual_build_execution_report
+new_id = _manual_new_id
 
 
 class RFQGateway:
