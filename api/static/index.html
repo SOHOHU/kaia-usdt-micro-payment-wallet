@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RFQ System Dashboard</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: 'Segoe UI', system-ui, sans-serif; background: #0f1117; color: #e2e8f0; min-height: 100vh; }
+
+    /* Header */
+    header {
+      background: linear-gradient(135deg, #1e293b, #0f172a);
+      border-bottom: 1px solid #334155;
+      padding: 14px 32px;
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    header h1 { font-size: 1.1rem; font-weight: 600; color: #f1f5f9; }
+    header h1 span { color: #38bdf8; }
+    .status-dot { width: 8px; height: 8px; border-radius: 50%; background: #22c55e;
+                  display: inline-block; margin-right: 6px; animation: pulse 2s infinite; }
+    @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.4} }
+
+    .container { max-width: 1400px; margin: 0 auto; padding: 20px 28px; }
+
+    /* Section label */
+    .section-label {
+      font-size: 0.7rem; font-weight: 700; text-transform: uppercase;
+      letter-spacing: 1.2px; color: #64748b; margin-bottom: 10px;
+    }
+
+    /* Asset cards grid — always 3 columns */
+    .assets-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+
+    .asset-card {
+      background: #1e293b; border: 1px solid #334155; border-radius: 12px;
+      padding: 18px; transition: border-color 0.3s;
+    }
+    .asset-card.breach { border-color: #f59e0b; }
+    .asset-card.healthy { border-color: #22c55e55; }
+
+    .asset-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 10px; }
+    .asset-name { font-size: 0.85rem; font-weight: 700; color: #94a3b8; letter-spacing: 0.5px; }
+    .deviation-badge {
+      font-size: 0.7rem; font-weight: 700; padding: 2px 8px; border-radius: 10px;
+    }
+    .deviation-badge.breach { background: #451a03; color: #fcd34d; }
+    .deviation-badge.ok     { background: #052e16; color: #86efac; }
+
+    .asset-qty   { font-size: 1.5rem; font-weight: 700; color: #f1f5f9; margin-bottom: 2px; }
+    .asset-usd   { font-size: 0.82rem; color: #38bdf8; font-weight: 600; margin-bottom: 10px; }
+    .asset-meta  { font-size: 0.73rem; color: #64748b; display: flex; gap: 12px; margin-bottom: 10px; }
+    .asset-meta span { color: #94a3b8; }
+
+    .weight-row  { display: flex; align-items: center; gap: 8px; }
+    .weight-bg   { flex: 1; height: 6px; background: #0f172a; border-radius: 3px; overflow: hidden; }
+    .weight-fill { height: 100%; border-radius: 3px; transition: width 0.6s ease; }
+    .weight-fill.ok     { background: linear-gradient(90deg, #22c55e, #16a34a); }
+    .weight-fill.breach { background: linear-gradient(90deg, #f59e0b, #dc2626); }
+    .weight-pct  { font-size: 0.78rem; font-weight: 700; min-width: 42px; text-align: right; }
+    .weight-pct.breach { color: #fcd34d; }
+    .weight-pct.ok     { color: #22c55e; }
+    .weight-target { font-size: 0.68rem; color: #475569; margin-top: 4px; }
+
+    /* Total USD */
+    .total-card {
+      background: #1e293b; border: 1px solid #334155; border-radius: 12px;
+      padding: 14px 22px; margin-top: 14px;
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .total-val { font-size: 1.6rem; font-weight: 700; color: #22c55e; }
+    .total-meta { font-size: 0.75rem; color: #64748b; text-transform: uppercase; letter-spacing: 1px; }
+    .balance-indicator {
+      font-size: 0.78rem; font-weight: 600; padding: 5px 14px;
+      border-radius: 20px;
+    }
+    .balance-indicator.balanced { background: #052e16; color: #86efac; }
+    .balance-indicator.imbalanced { background: #451a03; color: #fcd34d; }
+
+    /* Action buttons */
+    .actions { display: flex; gap: 10px; margin: 18px 0; align-items: center; flex-wrap: wrap; }
+
+    .btn {
+      border: none; border-radius: 8px; padding: 10px 22px;
+      font-size: 0.85rem; font-weight: 700; cursor: pointer;
+      transition: opacity 0.15s, transform 0.1s; letter-spacing: 0.3px;
+    }
+    .btn:hover { opacity: 0.88; transform: translateY(-1px); }
+    .btn:active { transform: translateY(0); }
+    .btn:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
+
+    .btn-primary  { background: linear-gradient(135deg, #38bdf8, #818cf8); color: #0f172a; }
+    .btn-amber    { background: linear-gradient(135deg, #f59e0b, #ea580c); color: #0f172a; }
+    .btn-danger   { background: #1e293b; color: #94a3b8; border: 1px solid #334155; }
+    .btn-danger:hover { background: #334155; }
+
+    .result-msg {
+      font-size: 0.82rem; padding: 6px 14px; border-radius: 20px; font-weight: 600;
+      display: none;
+    }
+    .result-msg.success  { background: #052e16; color: #86efac; display: inline-block; }
+    .result-msg.info     { background: #0c1a2e; color: #93c5fd; display: inline-block; }
+    .result-msg.warning  { background: #431407; color: #fdba74; display: inline-block; }
+    .result-msg.error    { background: #450a0a; color: #fca5a5; display: inline-block; }
+
+    /* PnL strip */
+    .pnl-strip { display: flex; gap: 10px; margin-bottom: 18px; }
+    .pnl-chip { flex: 1; background: #1e293b; border: 1px solid #334155;
+                border-radius: 10px; padding: 12px 14px; text-align: center; }
+    .pnl-chip .val { font-size: 1.05rem; font-weight: 700; }
+    .pnl-chip .lbl { font-size: 0.68rem; color: #64748b; margin-top: 3px; text-transform: uppercase; letter-spacing: 0.5px; }
+    .c-green { color: #22c55e; } .c-red { color: #ef4444; }
+    .c-blue  { color: #38bdf8; } .c-amber { color: #f59e0b; }
+
+    /* Main grid */
+    .main-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+
+    /* Card */
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 18px; }
+    .card-title { font-size: 0.7rem; font-weight: 700; text-transform: uppercase;
+                  letter-spacing: 1px; color: #64748b; margin-bottom: 14px; }
+
+    /* Tabs */
+    .tabs { display: flex; gap: 2px; border-bottom: 1px solid #334155;
+            margin-bottom: 14px; padding-bottom: 0; }
+    .tab { padding: 7px 14px; font-size: 0.76rem; font-weight: 600; color: #64748b;
+           cursor: pointer; border-bottom: 2px solid transparent;
+           transition: color 0.2s; margin-bottom: -1px; }
+    .tab:hover { color: #94a3b8; }
+    .tab.active { color: #38bdf8; border-bottom-color: #38bdf8; }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+
+    /* Tables */
+    .tbl-wrap { overflow-x: auto; max-height: 300px; overflow-y: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.76rem; }
+    th { background: #0f172a; color: #64748b; font-weight: 600; text-transform: uppercase;
+         letter-spacing: 0.4px; padding: 7px 10px; text-align: left;
+         position: sticky; top: 0; z-index: 1; font-size: 0.68rem; }
+    td { padding: 7px 10px; border-bottom: 1px solid #1a2540; color: #cbd5e1; }
+    tr:hover td { background: #162032; }
+
+    .badge { display: inline-block; padding: 2px 7px; border-radius: 10px;
+             font-size: 0.67rem; font-weight: 700; }
+    .b-selected { background: #052e16; color: #86efac; }
+    .b-received { background: #0c1a2e; color: #93c5fd; }
+    .b-expired  { background: #1c1917; color: #78716c; }
+    .b-fok  { background: #2e1065; color: #c4b5fd; }
+    .b-multi{ background: #082f49; color: #67e8f9; }
+    .b-active { background: #052e16; color: #86efac; }
+
+    .pnl-pos { color: #22c55e; font-weight: 700; }
+    .pnl-neg { color: #ef4444; font-weight: 700; }
+
+    /* FIX log */
+    .fix-log {
+      background: #0a0f1a; border-radius: 8px; padding: 10px 12px;
+      font-family: 'Consolas', 'Courier New', monospace; font-size: 0.68rem;
+      max-height: 240px; overflow-y: auto; line-height: 1.75; border: 1px solid #1e293b;
+    }
+    .fix-log .ts   { color: #334155; }
+    .fix-log .s35r { color: #fbbf24; }
+    .fix-log .s35s { color: #34d399; }
+    .fix-log .s35d { color: #38bdf8; }
+    .fix-log .s35e { color: #a78bfa; }
+    .fix-log .dir-send { color: #38bdf8; }
+    .fix-log .dir-recv { color: #a78bfa; }
+    .fix-log .sep { color: #1e293b; }
+    .fix-empty { color: #334155; font-style: italic; }
+
+    /* Rank table */
+    .rank-tbl { width: 100%; border-collapse: collapse; font-size: 0.78rem; }
+    .rank-tbl th { color: #475569; font-size: 0.67rem; text-transform: uppercase;
+                   letter-spacing: 0.5px; padding: 5px 8px; border-bottom: 1px solid #334155; }
+    .rank-tbl td { padding: 7px 8px; }
+    .rank-1 { color: #22c55e; font-weight: 700; }
+    .rank-2 { color: #94a3b8; }
+    .rank-3 { color: #64748b; }
+
+    @media (max-width: 900px) {
+      .main-grid, .assets-grid { grid-template-columns: 1fr; }
+      .container { padding: 12px; }
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1><span>RFQ</span> Rebalancing System &nbsp;—&nbsp; Multi-Asset Reserve Pool</h1>
+  <div style="font-size:0.75rem; color:#64748b;">
+    <span class="status-dot"></span>Live Demo
+  </div>
+</header>
+
+<div class="container">
+
+  <!-- Pool State -->
+  <div class="section-label" style="margin-top:4px;">Pool State</div>
+  <div class="assets-grid" id="pool-cards">
+    <div class="asset-card" style="grid-column:span 3; text-align:center; color:#475569; padding:32px;">
+      Loading pool data...
+    </div>
+  </div>
+
+  <div class="total-card">
+    <div>
+      <div class="total-meta">Total Pool Value</div>
+      <div class="total-val" id="total-usd">$—</div>
+    </div>
+    <div id="balance-indicator" class="balance-indicator">Checking...</div>
+  </div>
+
+  <!-- Action buttons -->
+  <div class="actions">
+    <button class="btn btn-primary" id="btn-rebalance" onclick="runRebalance()">
+      &#9654;&nbsp; Trigger Rebalance
+    </button>
+    <button class="btn btn-amber" id="btn-simulate" onclick="simulateTrading()">
+      &#8651;&nbsp; Simulate Trading
+    </button>
+    <button class="btn btn-danger" id="btn-reset" onclick="resetPool()">
+      &#8635;&nbsp; Reset to Initial
+    </button>
+    <span class="result-msg" id="result-msg"></span>
+  </div>
+
+  <!-- PnL summary strip (shown after rebalance) -->
+  <div id="pnl-strip" class="pnl-strip" style="display:none;"></div>
+
+  <!-- Main content -->
+  <div class="main-grid">
+
+    <!-- Left col: ranking + FIX log -->
+    <div>
+      <div class="card" style="margin-bottom:14px;">
+        <div class="card-title">Last RFQ — Quote Ranking</div>
+        <div id="rank-section">
+          <div class="fix-empty">Run a rebalance to see quote ranking.</div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-title">FIX 4.4 Protocol Log</div>
+        <div class="fix-log" id="fix-log">
+          <div class="fix-empty">Waiting for first rebalance...</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right col: tabs -->
+    <div class="card">
+      <div class="tabs">
+        <div class="tab active" onclick="switchTab('tab-trades',this)">Trade Ledger</div>
+        <div class="tab" onclick="switchTab('tab-quotes',this)">Quote History</div>
+        <div class="tab" onclick="switchTab('tab-mms',this)">Market Makers</div>
+      </div>
+
+      <div id="tab-trades" class="tab-panel active">
+        <div class="tbl-wrap">
+          <table>
+            <thead><tr>
+              <th>#</th><th>Order</th><th>Pair</th><th>Dir</th>
+              <th>Exec Px</th><th>Volume</th><th>P&amp;L (USD)</th>
+            </tr></thead>
+            <tbody id="trades-body">
+              <tr><td colspan="7" style="color:#475569;text-align:center;padding:20px;">No trades yet</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="tab-quotes" class="tab-panel">
+        <div class="tbl-wrap">
+          <table>
+            <thead><tr><th>MM</th><th>Symbol</th><th>Bid Px</th><th>Qty</th><th>Status</th></tr></thead>
+            <tbody id="quotes-body">
+              <tr><td colspan="5" style="color:#475569;text-align:center;padding:20px;">No quotes yet</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="tab-mms" class="tab-panel">
+        <div class="tbl-wrap">
+          <table>
+            <thead><tr><th>MM ID</th><th>Name</th><th>Status</th><th>Reliability</th></tr></thead>
+            <tbody id="mms-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<script>
+// ── Utilities ──────────────────────────────────────────────────────────────
+const fmt2  = n => (+n).toFixed(2);
+const fmt4  = n => (+n).toFixed(4);
+const fmtK  = n => (+n).toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2});
+const pnlCls = n => n >= 0 ? 'pnl-pos' : 'pnl-neg';
+const pnlStr = n => (n >= 0 ? '+' : '') + fmt2(n);
+const setBusy = (id, busy, label) => {
+  const el = document.getElementById(id);
+  el.disabled = busy;
+  if (label) el.textContent = busy ? '⏳ ' + label : el.dataset.label || el.textContent;
+};
+
+function showMsg(text, type) {
+  const el = document.getElementById('result-msg');
+  el.className = 'result-msg ' + type;
+  el.textContent = text;
+  clearTimeout(el._t);
+  el._t = setTimeout(() => { el.className = 'result-msg'; }, 6000);
+}
+
+function switchTab(id, el) {
+  document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  document.getElementById(id).classList.add('active');
+  el.classList.add('active');
+}
+
+// ── Render pool cards ──────────────────────────────────────────────────────
+function renderPool(data) {
+  document.getElementById('total-usd').textContent = '$' + fmtK(data.total_usd);
+
+  // Check if any asset is breaching
+  const anyBreach = data.assets.some(a => Math.abs(a.deviation) > 20);
+  const ind = document.getElementById('balance-indicator');
+  if (anyBreach) {
+    ind.className = 'balance-indicator imbalanced';
+    ind.textContent = '⚠ Rebalance Required';
+  } else {
+    ind.className = 'balance-indicator balanced';
+    ind.textContent = '✓ Balanced';
+  }
+
+  const container = document.getElementById('pool-cards');
+  container.innerHTML = '';
+
+  data.assets.forEach(a => {
+    const breach = Math.abs(a.deviation) > 20;
+    const card = document.createElement('div');
+    card.className = 'asset-card ' + (breach ? 'breach' : 'healthy');
+    const fillPct = Math.min(Math.max(a.weight, 0), 100);
+    const devSign = a.deviation > 0 ? '+' : '';
+    card.innerHTML = `
+      <div class="asset-header">
+        <div class="asset-name">${a.asset}</div>
+        <div class="deviation-badge ${breach ? 'breach' : 'ok'}">${devSign}${fmt2(a.deviation)}%</div>
+      </div>
+      <div class="asset-qty">${fmtK(a.qty)}</div>
+      <div class="asset-usd">$${fmtK(a.usd_value)}</div>
+      <div class="asset-meta">
+        <span>Oracle <b>$${fmt4(a.oracle_price)}</b></span>
+        <span>WAC <b>$${fmt4(a.wac)}</b></span>
+      </div>
+      <div class="weight-row">
+        <div class="weight-bg">
+          <div class="weight-fill ${breach ? 'breach' : 'ok'}" style="width:${fillPct}%"></div>
+        </div>
+        <div class="weight-pct ${breach ? 'breach' : 'ok'}">${fmt2(a.weight)}%</div>
+      </div>
+      <div class="weight-target">Target ${a.target}% — Deviation ${devSign}${fmt2(a.deviation)}%</div>
+    `;
+    container.appendChild(card);
+  });
+}
+
+// ── Render FIX log ─────────────────────────────────────────────────────────
+function renderFixLog(entries) {
+  const el = document.getElementById('fix-log');
+  if (!entries || !entries.length) {
+    el.innerHTML = '<div class="fix-empty">No messages</div>';
+    return;
+  }
+  const tc = { 'R':'s35r', 'S':'s35s', 'D':'s35d', '8':'s35e' };
+  el.innerHTML = entries.map(e => {
+    const dir = e.direction === 'SEND' ? 'dir-send' : 'dir-recv';
+    const arrow = e.direction === 'SEND' ? '->' : '<-';
+    const parts = e.raw.split('|').map(p => {
+      const t = p.replace('35=','');
+      return tc[t] ? `<span class="${tc[t]}">${p}</span>` : p;
+    });
+    const body = parts.join('<span class="sep">|</span>');
+    return `<div><span class="ts">${e.ts} </span><span class="${dir}">${arrow} ${e.mm_id}</span> &nbsp;<span style="color:#334155">${body}</span></div>`;
+  }).join('');
+  el.scrollTop = el.scrollHeight;
+}
+
+// ── Render ranked quotes ───────────────────────────────────────────────────
+function renderRanked(quotes) {
+  const el = document.getElementById('rank-section');
+  if (!quotes || !quotes.length) { el.innerHTML = '<div class="fix-empty">—</div>'; return; }
+  const rankCls = ['rank-1','rank-2','rank-3'];
+  el.innerHTML = `<table class="rank-tbl">
+    <thead><tr><th>Rank</th><th>MM</th><th>Bid Px</th><th>Qty</th><th>Reliability</th></tr></thead>
+    <tbody>${quotes.map((q,i) => `
+      <tr>
+        <td class="${rankCls[i]||'rank-3'}">#${i+1}</td>
+        <td style="font-weight:700">${q.mm_id}</td>
+        <td class="${rankCls[i]||'rank-3'}">${fmt4(q.bid_px)}</td>
+        <td>${fmtK(q.order_qty)}</td>
+        <td>${q.reliability_score}</td>
+      </tr>`).join('')}
+    </tbody></table>`;
+}
+
+// ── Render PnL strip ───────────────────────────────────────────────────────
+function renderPnlStrip(data) {
+  const strip = document.getElementById('pnl-strip');
+  strip.style.display = 'flex';
+  const [sell, buy] = data.symbol.split('/');
+  strip.innerHTML = `
+    <div class="pnl-chip">
+      <div class="val ${data.total_pnl >= 0 ? 'c-green' : 'c-red'}">$${pnlStr(data.total_pnl)}</div>
+      <div class="lbl">Realized P&amp;L</div>
+    </div>
+    <div class="pnl-chip">
+      <div class="val c-blue">${data.fills.length}&nbsp;<small style="font-size:0.7rem">(${data.fills[0]?.fill_type||'—'})</small></div>
+      <div class="lbl">Fills</div>
+    </div>
+    <div class="pnl-chip">
+      <div class="val c-blue">${fmtK(data.sell_qty)}</div>
+      <div class="lbl">${sell} Sold</div>
+    </div>
+    <div class="pnl-chip">
+      <div class="val c-blue">${fmtK(data.buy_qty_total)}</div>
+      <div class="lbl">${buy} Acquired</div>
+    </div>
+    <div class="pnl-chip">
+      <div class="val c-amber">$${fmt4(data.new_wac)}</div>
+      <div class="lbl">New ${buy} WAC</div>
+    </div>`;
+}
+
+// ── Load trade ledger ──────────────────────────────────────────────────────
+async function loadTrades() {
+  const rows = await fetch('/api/trades').then(r => r.json());
+  const tb = document.getElementById('trades-body');
+  if (!rows.length) {
+    tb.innerHTML = '<tr><td colspan="7" style="color:#475569;text-align:center;padding:20px;">No trades yet</td></tr>';
+    return;
+  }
+  tb.innerHTML = rows.map(r => `<tr>
+    <td>${r.entry_id}</td>
+    <td style="font-family:monospace;font-size:0.7rem">${r.cl_ord_id}</td>
+    <td>${r.pair_id}</td>
+    <td><span class="badge b-received">${r.direction}</span></td>
+    <td>${fmt4(r.exec_price)}</td>
+    <td>${fmtK(r.exec_volume)}</td>
+    <td class="${pnlCls(r.realized_pnl)}">$${pnlStr(r.realized_pnl)}</td>
+  </tr>`).join('');
+}
+
+// ── Load quote history ─────────────────────────────────────────────────────
+async function loadQuotes() {
+  const rows = await fetch('/api/quotes').then(r => r.json());
+  const tb = document.getElementById('quotes-body');
+  if (!rows.length) {
+    tb.innerHTML = '<tr><td colspan="5" style="color:#475569;text-align:center;padding:20px;">No quotes yet</td></tr>';
+    return;
+  }
+  tb.innerHTML = rows.map(r => {
+    const bc = r.status==='SELECTED'?'b-selected':r.status==='RECEIVED'?'b-received':'b-expired';
+    return `<tr>
+      <td style="font-weight:700">${r.mm_id}</td>
+      <td>${r.symbol}</td>
+      <td>${r.bid_px ? fmt4(r.bid_px) : '—'}</td>
+      <td>${fmtK(r.order_qty)}</td>
+      <td><span class="badge ${bc}">${r.status}</span></td>
+    </tr>`;
+  }).join('');
+}
+
+// ── Load market makers ─────────────────────────────────────────────────────
+async function loadMMs() {
+  const rows = await fetch('/api/market-makers').then(r => r.json());
+  document.getElementById('mms-body').innerHTML = rows.map(m => `<tr>
+    <td style="font-weight:700">${m.mm_id}</td>
+    <td style="color:#94a3b8">${m.name}</td>
+    <td><span class="badge b-active">${m.status}</span></td>
+    <td>${m.reliability_score}</td>
+  </tr>`).join('');
+}
+
+// ── Actions ────────────────────────────────────────────────────────────────
+async function runRebalance() {
+  setBusy('btn-rebalance', true, 'Running...');
+  try {
+    const data = await fetch('/api/rebalance', {method:'POST'}).then(r => r.json());
+    renderPool(data.pool);
+    if (!data.triggered) {
+      showMsg(data.message, 'info');
+      return;
+    }
+    renderFixLog(data.fix_log);
+    renderRanked(data.ranked_quotes);
+    renderPnlStrip(data);
+    await loadTrades();
+    await loadQuotes();
+    showMsg(`Rebalance complete — P&L: $${pnlStr(data.total_pnl)}  (${data.fills.length} fills)`, 'success');
+  } catch(e) {
+    showMsg('Error: ' + e.message, 'error');
+  } finally {
+    setBusy('btn-rebalance', false);
+    document.getElementById('btn-rebalance').textContent = '▶ Trigger Rebalance';
+  }
+}
+
+async function simulateTrading() {
+  setBusy('btn-simulate', true, 'Simulating...');
+  try {
+    const data = await fetch('/api/simulate-trading', {method:'POST'}).then(r => r.json());
+    renderPool(data.pool);
+    const suffix = data.rebalance_needed
+      ? ' — Rebalance triggered!' : ' — Pool still balanced';
+    showMsg(data.message + suffix, data.rebalance_needed ? 'warning' : 'info');
+  } catch(e) {
+    showMsg('Error: ' + e.message, 'error');
+  } finally {
+    setBusy('btn-simulate', false);
+    document.getElementById('btn-simulate').textContent = '⇄ Simulate Trading';
+  }
+}
+
+async function resetPool() {
+  setBusy('btn-reset', true, 'Resetting...');
+  try {
+    const data = await fetch('/api/reset', {method:'POST'}).then(r => r.json());
+    renderPool(data.pool);
+    document.getElementById('pnl-strip').style.display = 'none';
+    document.getElementById('rank-section').innerHTML = '<div class="fix-empty">Run a rebalance to see quote ranking.</div>';
+    document.getElementById('fix-log').innerHTML = '<div class="fix-empty">Waiting for first rebalance...</div>';
+    await loadTrades();
+    await loadQuotes();
+    showMsg('Pool reset — TOKEN_A is now overweight, rebalance is ready to trigger.', 'success');
+  } catch(e) {
+    showMsg('Error: ' + e.message, 'error');
+  } finally {
+    setBusy('btn-reset', false);
+    document.getElementById('btn-reset').textContent = '↺ Reset to Initial';
+  }
+}
+
+// ── Init ───────────────────────────────────────────────────────────────────
+(async () => {
+  await Promise.all([loadPool(), loadTrades(), loadQuotes(), loadMMs()]);
+})();
+
+async function loadPool() {
+  const data = await fetch('/api/pool').then(r => r.json());
+  renderPool(data);
+}
+</script>
+</body>
+</html>
