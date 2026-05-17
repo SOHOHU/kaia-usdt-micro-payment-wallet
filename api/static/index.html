@@ -187,7 +187,8 @@
 
 <header>
   <h1><span>RFQ</span> Rebalancing System &nbsp;—&nbsp; Multi-Asset Reserve Pool</h1>
-  <div style="font-size:0.75rem; color:#64748b;">
+  <div style="font-size:0.75rem; color:#64748b; display:flex; gap:14px; align-items:center;">
+    <span id="fix-engine-indicator" style="color:#38bdf8; font-weight:600;"></span>
     <span class="status-dot"></span>Live Demo
   </div>
 </header>
@@ -210,6 +211,23 @@
     <div id="balance-indicator" class="balance-indicator">Checking...</div>
   </div>
 
+  <!-- PnL strip -- always visible cumulative -->
+
+  <div class="pnl-strip" id="pnl-cumulative" style="margin-bottom:14px; display:flex;">
+    <div class="pnl-chip">
+      <div class="val c-green" id="cumulative-pnl">$0.00</div>
+      <div class="lbl">Cumulative P&amp;L (All Sessions)</div>
+    </div>
+    <div class="pnl-chip">
+      <div class="val c-blue" id="cumulative-trades">0</div>
+      <div class="lbl">Total Fills</div>
+    </div>
+    <div class="pnl-chip">
+      <div class="val c-blue" id="cumulative-sessions">0</div>
+      <div class="lbl">Trading Pairs</div>
+    </div>
+  </div>
+
   <!-- Action buttons -->
   <div class="actions">
     <button class="btn btn-primary" id="btn-rebalance" onclick="runRebalance()">
@@ -226,6 +244,9 @@
 
   <!-- PnL summary strip (shown after rebalance) -->
   <div id="pnl-strip" class="pnl-strip" style="display:none;"></div>
+
+  <!-- PnL trace table (shown after rebalance) -->
+  <div id="pnl-trace" style="display:none; margin-bottom:14px;"></div>
 
   <!-- Main content -->
   <div class="main-grid">
@@ -414,7 +435,7 @@ function renderPnlStrip(data) {
   strip.innerHTML = `
     <div class="pnl-chip">
       <div class="val ${data.total_pnl >= 0 ? 'c-green' : 'c-red'}">$${pnlStr(data.total_pnl)}</div>
-      <div class="lbl">Realized P&amp;L</div>
+      <div class="lbl">Realized P&amp;L (This Session)</div>
     </div>
     <div class="pnl-chip">
       <div class="val c-blue">${data.fills.length}&nbsp;<small style="font-size:0.7rem">(${data.fills[0]?.fill_type||'—'})</small></div>
@@ -432,6 +453,40 @@ function renderPnlStrip(data) {
       <div class="val c-amber">$${fmt4(data.new_wac)}</div>
       <div class="lbl">New ${buy} WAC</div>
     </div>`;
+
+  // Show per-swap P&L trace
+  const traceEl = document.getElementById('pnl-trace');
+  if (traceEl && data.fills) {
+    traceEl.style.display = 'block';
+    traceEl.innerHTML = `
+      <div class="section-label">P&amp;L Trace (Per-Swap Verification)</div>
+      <div class="tbl-wrap" style="max-height:240px;">
+        <table>
+          <thead><tr><th>Fill</th><th>MM</th><th>Rate</th><th>USD/Unit</th><th>WAC</th><th>Qty</th><th>P&amp;L</th></tr></thead>
+          <tbody>${data.fills.map((f,i) => {
+            const trace = f.pnl_trace || {};
+            return `<tr>
+              <td style="font-family:monospace;font-size:0.7rem;">${f.cl_ord_id}</td>
+              <td style="font-weight:700;">${f.mm_id}</td>
+              <td>${fmt4(f.fill_px)}</td>
+              <td>$${trace.usd_received_per_unit ? fmt4(trace.usd_received_per_unit) : '—'}</td>
+              <td>$${trace.wac_sell ? fmt4(trace.wac_sell) : '—'}</td>
+              <td>${fmtK(f.fill_qty)}</td>
+              <td class="${pnlCls(f.pnl)}">$${pnlStr(f.pnl)}</td>
+            </tr>
+            <tr style="background:#0f172a;">
+              <td colspan="7" style="color:#475569;font-size:0.65rem;font-family:monospace;padding:2px 10px 6px;">
+                ${trace.formula || ''}  =  $${pnlStr(f.pnl)}
+              </td>
+            </tr>`;
+          }).join('')}
+          <tr style="font-weight:700;border-top:2px solid #334155;">
+            <td colspan="6" style="text-align:right;color:#64748b;">Total</td>
+            <td class="${pnlCls(data.total_pnl)}">$${pnlStr(data.total_pnl)}</td>
+          </tr></tbody>
+        </table>
+      </div>`;
+  }
 }
 
 // ── Load trade ledger ──────────────────────────────────────────────────────
@@ -442,7 +497,10 @@ async function loadTrades() {
     tb.innerHTML = '<tr><td colspan="7" style="color:#475569;text-align:center;padding:20px;">No trades yet</td></tr>';
     return;
   }
-  tb.innerHTML = rows.map(r => `<tr>
+  let cumPnl = 0;
+  tb.innerHTML = rows.map(r => {
+    cumPnl += r.realized_pnl;
+    return `<tr>
     <td>${r.entry_id}</td>
     <td style="font-family:monospace;font-size:0.7rem">${r.cl_ord_id}</td>
     <td>${r.pair_id}</td>
@@ -450,7 +508,13 @@ async function loadTrades() {
     <td>${fmt4(r.exec_price)}</td>
     <td>${fmtK(r.exec_volume)}</td>
     <td class="${pnlCls(r.realized_pnl)}">$${pnlStr(r.realized_pnl)}</td>
-  </tr>`).join('');
+  </tr>`;
+  }).join('');
+  // append cumulative summary row
+  tb.innerHTML += `<tr style="font-weight:700;border-top:2px solid #334155;background:#0f172a;">
+    <td colspan="6" style="text-align:right;color:#64748b;text-transform:uppercase;letter-spacing:0.5px;">Cumulative P&amp;L</td>
+    <td class="${pnlCls(cumPnl)}">$${pnlStr(cumPnl)}</td>
+  </tr>`;
 }
 
 // ── Load quote history ─────────────────────────────────────────────────────
@@ -484,6 +548,17 @@ async function loadMMs() {
   </tr>`).join('');
 }
 
+// ── Load cumulative P&L ───────────────────────────────────────────────────────
+async function loadPnl() {
+  try {
+    const pnl = await fetch('/api/pnl').then(r => r.json());
+    document.getElementById('cumulative-pnl').textContent = '$' + pnlStr(pnl.cumulative_pnl);
+    document.getElementById('cumulative-pnl').className = 'val ' + (pnl.cumulative_pnl >= 0 ? 'c-green' : 'c-red');
+    document.getElementById('cumulative-trades').textContent = pnl.trade_count;
+    document.getElementById('cumulative-sessions').textContent = pnl.sessions.length;
+  } catch(e) { /* ignore if endpoint not available yet */ }
+}
+
 // ── Actions ────────────────────────────────────────────────────────────────
 async function runRebalance() {
   setBusy('btn-rebalance', true, 'Running...');
@@ -499,6 +574,7 @@ async function runRebalance() {
     renderPnlStrip(data);
     await loadTrades();
     await loadQuotes();
+    await loadPnl();
     showMsg(`Rebalance complete — P&L: $${pnlStr(data.total_pnl)}  (${data.fills.length} fills)`, 'success');
   } catch(e) {
     showMsg('Error: ' + e.message, 'error');
@@ -530,10 +606,12 @@ async function resetPool() {
     const data = await fetch('/api/reset', {method:'POST'}).then(r => r.json());
     renderPool(data.pool);
     document.getElementById('pnl-strip').style.display = 'none';
+    document.getElementById('pnl-trace').style.display = 'none';
     document.getElementById('rank-section').innerHTML = '<div class="fix-empty">Run a rebalance to see quote ranking.</div>';
     document.getElementById('fix-log').innerHTML = '<div class="fix-empty">Waiting for first rebalance...</div>';
     await loadTrades();
     await loadQuotes();
+    await loadPnl();
     showMsg('Pool reset — TOKEN_A is now overweight, rebalance is ready to trigger.', 'success');
   } catch(e) {
     showMsg('Error: ' + e.message, 'error');
@@ -543,9 +621,17 @@ async function resetPool() {
   }
 }
 
+// ── Load FIX engine status ─────────────────────────────────────────────────
+async function loadFixEngine() {
+  try {
+    const d = await fetch('/api/fix-engine').then(r => r.json());
+    document.getElementById('fix-engine-indicator').textContent = d.engine === 'quickfix' ? '⚡ QuickFIX' : 'FIX';
+  } catch(e) {}
+}
+
 // ── Init ───────────────────────────────────────────────────────────────────
 (async () => {
-  await Promise.all([loadPool(), loadTrades(), loadQuotes(), loadMMs()]);
+  await Promise.all([loadPool(), loadTrades(), loadQuotes(), loadMMs(), loadPnl(), loadFixEngine()]);
 })();
 
 async function loadPool() {

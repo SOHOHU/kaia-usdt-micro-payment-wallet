@@ -27,7 +27,7 @@ from database.connection import init_db, seed_whitelist, load_market_makers
 from database.models import QuoteHistory, TradeLedger
 from services.monitoring_service import MonitoringService
 from services.decision_engine import DecisionEngine
-from services.rfq_gateway import RFQGateway
+from services.rfq_gateway import RFQGateway, use_quickfix, get_fix_engine
 from services.accounting_service import AccountingService
 from services.mm_simulator import create_default_simulators
 from utils.fix_utils import SIDE_SELL
@@ -35,6 +35,12 @@ from utils.fix_utils import SIDE_SELL
 # ==============================================================================
 # Application state
 # ==============================================================================
+
+# Default to QuickFIX engine; fall back to manual if not installed
+try:
+    use_quickfix()
+except ImportError:
+    pass
 
 Session = init_db("rfq_demo.db")
 _session = Session()
@@ -101,6 +107,37 @@ async def get_market_makers():
     ]
 
 
+@app.get("/api/fix-engine")
+async def get_fix_engine_status():
+    return {"engine": get_fix_engine()}
+
+
+@app.post("/api/fix-engine/toggle")
+async def toggle_fix_engine():
+    """Switch between manual and QuickFIX FIX engine backends."""
+    current = get_fix_engine()
+    if current == "manual":
+        try:
+            use_quickfix()
+            return {"engine": "quickfix", "switched": True}
+        except ImportError as e:
+            raise HTTPException(status_code=400, detail=f"QuickFIX not available: {e}")
+    else:
+        global _fix_manual_mode
+        from utils.fix_utils import (
+            build_quote_request, build_quote, build_new_order_single,
+            build_execution_report, new_id,
+        )
+        import services.rfq_gateway as gw
+        gw.build_quote_request = build_quote_request
+        gw.build_quote = build_quote
+        gw.build_new_order_single = build_new_order_single
+        gw.build_execution_report = build_execution_report
+        gw.new_id = new_id
+        gw._FIX_ENGINE = "manual"
+        return {"engine": "manual", "switched": True}
+
+
 @app.get("/api/quotes")
 async def get_quotes():
     rows = (_session.query(QuoteHistory)
@@ -121,6 +158,25 @@ async def get_trades():
              "cost_basis_prev": float(r.cost_basis_prev),
              "realized_pnl": float(r.realized_pnl),
              "settlement_ref": r.settlement_ref} for r in rows]
+
+
+@app.get("/api/pnl")
+async def get_pnl():
+    """Return cumulative and per-session P&L from the trade ledger (historical)."""
+    rows = _session.query(TradeLedger).order_by(TradeLedger.entry_id.asc()).all()
+    total_pnl = sum(r.realized_pnl for r in rows)
+    sessions = {}
+    for r in rows:
+        key = r.pair_id
+        if key not in sessions:
+            sessions[key] = {"pair_id": key, "pnl": 0, "trade_count": 0}
+        sessions[key]["pnl"] += r.realized_pnl
+        sessions[key]["trade_count"] += 1
+    return {
+        "cumulative_pnl": round(total_pnl, 4),
+        "trade_count": len(rows),
+        "sessions": list(sessions.values()),
+    }
 
 
 # ── Rebalance ──────────────────────────────────────────────────────────────
@@ -178,10 +234,12 @@ async def run_rebalance(seed: Optional[int] = None):
                 cl_ord_id=cl_ord_id, mm_id=fill["mm_id"],
                 fill_qty=fill["fill_qty"], fill_px=fill["fill_px"],
             )
+            oracle_buy = config.ORACLE_PRICES[order["buy_asset"]]
+            wac_sell_val = wac_state[order["sell_asset"]]
             pnl = accounting.compute_pnl_for_fill(
                 fill_px=fill["fill_px"],
-                oracle_price_buy=config.ORACLE_PRICES[order["buy_asset"]],
-                wac_sell=wac_state[order["sell_asset"]],
+                oracle_price_buy=oracle_buy,
+                wac_sell=wac_sell_val,
                 fill_qty=fill["fill_qty"],
             )
             accounting.record_trade(
@@ -192,11 +250,18 @@ async def run_rebalance(seed: Optional[int] = None):
             buy_received   = fill["fill_qty"] * fill["fill_px"]
             total_pnl     += pnl
             total_buy_qty += buy_received
+            usd_per_unit = fill["fill_px"] * oracle_buy
             fill_results.append({
                 "cl_ord_id": cl_ord_id, "mm_id": fill["mm_id"],
                 "fill_qty": float(fill["fill_qty"]), "fill_px": float(fill["fill_px"]),
                 "buy_qty": float(buy_received), "fill_type": fill["fill_type"],
                 "pnl": float(pnl),
+                "pnl_trace": {
+                    "formula": f"({float(fill['fill_px']):.4f} x ${float(oracle_buy):.2f}  -  WAC ${float(wac_sell_val):.2f})  x  {float(fill['fill_qty']):.0f}",
+                    "usd_received_per_unit": float(usd_per_unit),
+                    "wac_sell": float(wac_sell_val),
+                    "pnl_per_unit": float(pnl / fill["fill_qty"] if fill["fill_qty"] > 0 else 0),
+                },
             })
 
         buy_asset = order["buy_asset"]
@@ -274,6 +339,13 @@ async def simulate_trading():
 
     pool_state[drain_asset] -= drained_units
     pool_state[fill_asset]  += added_units
+
+    # Update WAC for the fill_asset: new units acquired at oracle (fair market) price
+    prev_wac_fill = wac_state[fill_asset]
+    prev_qty_fill = pool_state[fill_asset] - added_units
+    if prev_qty_fill > 0:
+        total_value = prev_qty_fill * prev_wac_fill + added_units * config.ORACLE_PRICES[fill_asset]
+        wac_state[fill_asset] = total_value / pool_state[fill_asset]
 
     # Check what deviations look like now
     monitoring = MonitoringService(

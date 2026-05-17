@@ -10,17 +10,28 @@ Replicates the end-to-end simulation from Section 5 of the design document:
   - Accounting records P&L: +$45.00 + $37.50 = +$82.50 total
   - TOKEN_B WAC updated to $1.50 (2,855 units)
 
-Run: python main.py
+Run: python main.py              (QuickFIX engine, default)
+     python main.py --manual     (manual FIX engine)
 """
+import sys
 from decimal import Decimal
 
 import config
 from database.connection import init_db, seed_whitelist, load_market_makers
 from services.monitoring_service import MonitoringService
 from services.decision_engine import DecisionEngine
-from services.rfq_gateway import RFQGateway
+from services.rfq_gateway import RFQGateway, use_quickfix, get_fix_engine
 from services.accounting_service import AccountingService
 from utils.fix_utils import SIDE_SELL
+
+# Default to QuickFIX; fall back to manual if not available
+if "--manual" in sys.argv:
+    pass  # keep manual
+else:
+    try:
+        use_quickfix()
+    except ImportError:
+        pass  # silent fallback to manual
 
 
 def header(title: str):
@@ -41,7 +52,7 @@ def section(title: str):
 # SECTION 1 -- Bootstrap
 # ==============================================================================
 
-header("Backend RFQ System  --  Multi-Asset Reserve Pool Demo")
+header(f"Backend RFQ System  --  Multi-Asset Reserve Pool Demo  [{get_fix_engine().upper()} FIX Engine]")
 
 Session = init_db("rfq_demo.db")
 session = Session()
