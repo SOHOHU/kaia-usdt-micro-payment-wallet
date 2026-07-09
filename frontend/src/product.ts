@@ -8,9 +8,9 @@ export const flowLabels: Record<FlowType, string> = {
 
 export const localeNames = {
   en: "English",
-  ko: "한국어",
-  ja: "日本語",
-  vi: "Tiếng Việt",
+  ko: "Korean",
+  ja: "Japanese",
+  vi: "Vietnamese",
   fil: "Filipino"
 };
 
@@ -37,4 +37,3 @@ export function shortAddress(address: string): string {
 export function feeIsUnderTarget(percent: string | number): boolean {
   return Number(percent) < 0.5;
 }
-

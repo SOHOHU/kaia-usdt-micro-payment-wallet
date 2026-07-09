@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import {
   ArrowRight,
   BarChart3,
@@ -202,12 +202,21 @@ function App() {
   const qrValue = activePayment?.qr_payload
     ? JSON.stringify(activePayment.qr_payload)
     : activePayment?.payment_url || "kaia-usdt-wallet";
+  const settlementState = activePayment?.status === "RELEASED"
+    ? "released"
+    : activePayment?.status === "FUNDED"
+      ? "funded"
+      : "pending";
+  const studyProgress = Math.min(
+    100,
+    Math.round((metrics.usability_study.completed_users / metrics.usability_study.target_users) * 100)
+  );
 
   return (
-    <main className="app-shell">
+    <main className="app-shell" aria-busy={busy}>
       <header className="topbar">
         <div className="brand-lockup">
-          <div className="brand-mark">k</div>
+          <div className="brand-mark">K</div>
           <div>
             <p className="eyebrow">Kaia Kairos</p>
             <h1>USDT Micro-Payment Wallet</h1>
@@ -268,6 +277,7 @@ function App() {
                 key={item}
                 className={flow === item ? "active" : ""}
                 onClick={() => setFlow(item)}
+                aria-pressed={flow === item}
                 type="button"
               >
                 {item === "QR" && <QrCode size={16} />}
@@ -331,6 +341,14 @@ function App() {
 
           <div className="qr-box">
             <QRCodeSVG value={qrValue} size={164} fgColor="#173225" bgColor="#ffffff" level="M" />
+          </div>
+
+          <div className={`settlement-rail ${settlementState}`} aria-hidden="true">
+            <span className="rail-node sender" />
+            <span className="rail-line" />
+            <span className="rail-node escrow" />
+            <span className="rail-line" />
+            <span className="rail-node receiver" />
           </div>
 
           <div className="payment-summary">
@@ -415,7 +433,10 @@ function App() {
             </div>
             <ShieldCheck size={22} />
           </div>
-          <div className="study-ring">
+          <div
+            className="study-ring"
+            style={{ "--study-progress": `${studyProgress}%` } as CSSProperties}
+          >
             <span>{metrics.usability_study.target_met ? "Ready" : "In study"}</span>
           </div>
           <p className="quiet-copy">
