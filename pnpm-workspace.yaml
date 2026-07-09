@@ -1,0 +1,11 @@
+packages:
+  - "contracts"
+  - "frontend"
+
+allowBuilds:
+  esbuild: true
+  keccak: true
+
+onlyBuiltDependencies:
+  - esbuild
+  - keccak

@@ -1,0 +1,14 @@
+{
+  "name": "kaia-usdt-micro-payment-wallet",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Mobile-first USDT micro-payment and remittance wallet on Kaia.",
+  "scripts": {
+    "test": "python -m pytest backend/tests -q && pnpm -C frontend test && pnpm -C contracts test",
+    "test:all": "python -m pytest backend/tests -q && pnpm -C frontend test && pnpm -C contracts test",
+    "build": "pnpm -C frontend build && pnpm -C contracts compile",
+    "test:backend": "python -m pytest backend/tests -q",
+    "dev:frontend": "pnpm -C frontend dev",
+    "dev:contracts": "pnpm -C contracts test"
+  }
+}

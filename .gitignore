@@ -16,6 +16,13 @@ env/
 *.sqlite
 *.sqlite3
 
+# Node / frontend / contracts
+node_modules/
+frontend/dist/
+contracts/artifacts/
+contracts/cache/
+coverage/
+
 # Environment variables
 .env
 .env.local
