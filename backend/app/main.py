@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from typing import Iterator
+from typing import Annotated, Iterator
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -17,6 +17,7 @@ from backend.app.services import PaymentService, money_str
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
+    settings.validate_startup()
     engine = build_engine(settings.database_url)
     session_factory = make_session_factory(engine)
     init_db(engine)
@@ -48,6 +49,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     def payment_service(db: Session = Depends(get_db)) -> PaymentService:
         return PaymentService(db, settings)
+
+    def require_write_access(
+        x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
+    ) -> None:
+        if settings.app_env.lower() == "production" and x_api_key != settings.api_key:
+            raise HTTPException(status_code=401, detail="api_key_required")
 
     @app.get("/health")
     def health() -> dict:
@@ -127,6 +134,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/payments")
     def create_payment(
         request: PaymentCreateRequest,
+        _write_access: None = Depends(require_write_access),
         service: PaymentService = Depends(payment_service),
     ) -> dict:
         try:
@@ -181,6 +189,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def pay_payment(
         payment_id: str,
         request: PaymentActionRequest,
+        _write_access: None = Depends(require_write_access),
         service: PaymentService = Depends(payment_service),
     ) -> dict:
         try:
@@ -195,24 +204,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/payments/{payment_id}/release")
     def release_payment(
         payment_id: str,
+        request: PaymentActionRequest,
+        _write_access: None = Depends(require_write_access),
         service: PaymentService = Depends(payment_service),
     ) -> dict:
         try:
-            return service.serialize_payment(service.release(payment_id))
+            return service.serialize_payment(service.release(payment_id, request.tx_hash))
         except LookupError as exc:
             raise HTTPException(status_code=404, detail=str(exc))
-        except NotImplementedError as exc:
-            raise HTTPException(status_code=501, detail=str(exc))
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
     @app.post("/api/payments/{payment_id}/refund")
     def refund_payment(
         payment_id: str,
+        request: PaymentActionRequest,
+        _write_access: None = Depends(require_write_access),
         service: PaymentService = Depends(payment_service),
     ) -> dict:
         try:
-            return service.serialize_payment(service.refund(payment_id))
+            return service.serialize_payment(service.refund(payment_id, request.tx_hash))
         except LookupError as exc:
             raise HTTPException(status_code=404, detail=str(exc))
         except ValueError as exc:

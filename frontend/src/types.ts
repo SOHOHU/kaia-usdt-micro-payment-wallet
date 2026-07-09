@@ -70,10 +70,22 @@ export interface Payment {
   risk_flags: string[];
   escrow_reference: string | null;
   tx_hash: string | null;
+  release_tx_hash: string | null;
+  refund_tx_hash: string | null;
   created_at: string;
   paid_at: string | null;
   released_at: string | null;
   expires_at: string;
+}
+
+export interface AppConfig {
+  app_name: string;
+  kaia_chain_id: number;
+  kaia_rpc_url: string;
+  usdt_contract_address: string;
+  escrow_contract_address: string;
+  simulate_chain: boolean;
+  supported_locales: string[];
 }
 
 export interface Metrics {
@@ -92,4 +104,3 @@ export interface Metrics {
   };
   success_criterion_met: boolean;
 }
-

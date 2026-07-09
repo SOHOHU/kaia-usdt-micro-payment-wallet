@@ -42,7 +42,7 @@ def test_payment_link_lifecycle_writes_ledger(client):
     assert paid.json()["status"] == "FUNDED"
     assert paid.json()["tx_hash"].startswith("0x")
 
-    released = client.post(f"/api/payments/{payment['id']}/release")
+    released = client.post(f"/api/payments/{payment['id']}/release", json={})
     assert released.status_code == 200
     assert released.json()["status"] == "RELEASED"
 
@@ -95,7 +95,7 @@ def test_pending_payment_refund_is_rejected(client):
     assert created.status_code == 200
     payment = created.json()
 
-    refund = client.post(f"/api/payments/{payment['id']}/refund")
+    refund = client.post(f"/api/payments/{payment['id']}/refund", json={})
     assert refund.status_code == 400
     assert refund.json()["detail"] == "payment_not_refundable"
 

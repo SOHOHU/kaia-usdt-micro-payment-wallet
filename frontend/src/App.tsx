@@ -15,7 +15,13 @@ import {
 import { QRCodeSVG } from "qrcode.react";
 import { api } from "./api";
 import { feeIsUnderTarget, flowLabels, formatUsdt, localeNames, shortAddress, statusTone } from "./product";
-import type { Beneficiary, Corridor, DemoUser, FlowType, Metrics, Payment, Quote } from "./types";
+import type { AppConfig, Beneficiary, Corridor, DemoUser, FlowType, Metrics, Payment, Quote } from "./types";
+import {
+  connectWallet,
+  fundPaymentWithWallet,
+  refundPaymentWithWallet,
+  releasePaymentWithWallet
+} from "./wallet";
 
 const defaultMetrics: Metrics = {
   total_volume_usdt: "0",
@@ -50,6 +56,7 @@ function App() {
   const [amount, setAmount] = useState("25.00");
   const [memo, setMemo] = useState("Family support");
   const [locale, setLocale] = useState<keyof typeof localeNames>("en");
+  const [config, setConfig] = useState<AppConfig | null>(null);
   const [user, setUser] = useState<DemoUser | null>(null);
   const [beneficiaries, setBeneficiaries] = useState<Beneficiary[]>([]);
   const [corridors, setCorridors] = useState<Corridor[]>([]);
@@ -58,6 +65,7 @@ function App() {
   const [payments, setPayments] = useState<Payment[]>([]);
   const [activePayment, setActivePayment] = useState<Payment | null>(null);
   const [metrics, setMetrics] = useState<Metrics>(defaultMetrics);
+  const [connectedWallet, setConnectedWallet] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -70,14 +78,16 @@ function App() {
 
   async function load() {
     const slugMatch = window.location.pathname.match(/^\/pay\/([^/]+)$/);
-    const [loadedUser, loadedBeneficiaries, loadedCorridors, loadedPayments, loadedMetrics] =
+    const [loadedConfig, loadedUser, loadedBeneficiaries, loadedCorridors, loadedPayments, loadedMetrics] =
       await Promise.all([
+        api.config(),
         api.demoUser(),
         api.beneficiaries(),
         api.corridors(),
         api.payments(),
         api.metrics()
       ]);
+    setConfig(loadedConfig);
     setUser(loadedUser);
     setBeneficiaries(loadedBeneficiaries);
     setCorridors(loadedCorridors);
@@ -145,6 +155,50 @@ function App() {
     );
   }
 
+  async function connectActiveWallet() {
+    if (!config) return;
+    setBusy(true);
+    setError("");
+    try {
+      const address = await connectWallet(config);
+      setConnectedWallet(address);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unexpected error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function payActivePayment() {
+    if (!activePayment) return;
+    runAction(async () => {
+      const txHash = config && !config.simulate_chain
+        ? await fundPaymentWithWallet(activePayment, config)
+        : undefined;
+      return api.payPayment(activePayment.id, txHash);
+    });
+  }
+
+  function releaseActivePayment() {
+    if (!activePayment) return;
+    runAction(async () => {
+      const txHash = config && !config.simulate_chain
+        ? await releasePaymentWithWallet(activePayment, config)
+        : undefined;
+      return api.releasePayment(activePayment.id, txHash);
+    });
+  }
+
+  function refundActivePayment() {
+    if (!activePayment) return;
+    runAction(async () => {
+      const txHash = config && !config.simulate_chain
+        ? await refundPaymentWithWallet(activePayment, config)
+        : undefined;
+      return api.refundPayment(activePayment.id, txHash);
+    });
+  }
+
   const qrValue = activePayment?.qr_payload
     ? JSON.stringify(activePayment.qr_payload)
     : activePayment?.payment_url || "kaia-usdt-wallet";
@@ -167,6 +221,10 @@ function App() {
               </option>
             ))}
           </select>
+          <button className="wallet-button" onClick={connectActiveWallet} disabled={busy || !config}>
+            <Wallet size={17} />
+            {connectedWallet ? shortAddress(connectedWallet) : "Connect"}
+          </button>
           <button className="icon-button" onClick={() => load()} aria-label="Refresh">
             <RefreshCw size={18} />
           </button>
@@ -282,7 +340,7 @@ function App() {
             </div>
             <div>
               <span className="label">Escrow</span>
-              <strong>{shortAddress(activePayment?.escrow_reference || "0x0000000000000000000000000000000000000000")}</strong>
+              <strong>{shortAddress(config?.escrow_contract_address || activePayment?.escrow_reference || "0x0000000000000000000000000000000000000000")}</strong>
             </div>
             <div>
               <span className="label">Destination</span>
@@ -303,15 +361,15 @@ function App() {
           )}
 
           <div className="checkout-actions">
-            <button disabled={!activePayment || busy || activePayment.status !== "PENDING"} onClick={() => activePayment && runAction(() => api.payPayment(activePayment.id))}>
+            <button disabled={!activePayment || busy || activePayment.status !== "PENDING"} onClick={payActivePayment}>
               <CheckCircle2 size={17} />
-              Simulate Pay
+              Pay
             </button>
-            <button disabled={!activePayment || busy || activePayment.status !== "FUNDED"} onClick={() => activePayment && runAction(() => api.releasePayment(activePayment.id))}>
+            <button disabled={!activePayment || busy || activePayment.status !== "FUNDED"} onClick={releaseActivePayment}>
               <ArrowRight size={17} />
               Release
             </button>
-            <button disabled={!activePayment || busy || activePayment.status !== "FUNDED"} onClick={() => activePayment && runAction(() => api.refundPayment(activePayment.id))}>
+            <button disabled={!activePayment || busy || activePayment.status !== "FUNDED"} onClick={refundActivePayment}>
               <RefreshCw size={17} />
               Refund
             </button>

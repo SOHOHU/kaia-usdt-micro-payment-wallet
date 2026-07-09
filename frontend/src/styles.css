@@ -136,6 +136,25 @@ h2 {
   cursor: pointer;
 }
 
+.wallet-button {
+  min-height: 42px;
+  border-radius: 8px;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  background: #173225;
+  color: #ffffff;
+  font-weight: 900;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.wallet-button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .wallet-strip {
   margin-top: 14px;
   border-radius: 8px;
@@ -522,4 +541,3 @@ h2 {
     grid-template-columns: 1fr;
   }
 }
-

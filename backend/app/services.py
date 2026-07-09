@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import secrets
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
+from urllib.request import Request, urlopen
 
+from eth_utils import keccak
+from sqlalchemy import or_
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -26,6 +30,8 @@ from backend.app.schemas import PaymentCreateRequest, QuoteRequest
 
 USDT_QUANT = Decimal("0.000001")
 PCT_QUANT = Decimal("0.0001")
+USDT_DECIMALS = Decimal("1000000")
+ZERO_ADDRESS = "0x0000000000000000000000000000000000000000"
 
 
 def money(value: Decimal | int | float | str) -> Decimal:
@@ -44,6 +50,57 @@ def public_payment_url(settings: Settings, slug: str | None) -> str | None:
     if not slug:
         return None
     return f"{settings.frontend_base_url.rstrip('/')}/pay/{slug}"
+
+
+def usdt_units(value: Decimal | int | float | str) -> int:
+    return int((money(value) * USDT_DECIMALS).to_integral_value())
+
+
+def topic_address(address: str) -> str:
+    return "0x" + address.lower().removeprefix("0x").rjust(64, "0")
+
+
+def event_topic(signature: str) -> str:
+    return "0x" + keccak(text=signature).hex()
+
+
+PAYMENT_FUNDED_TOPIC = event_topic(
+    "PaymentFunded(bytes32,address,address,uint256,uint256,uint8)"
+)
+PAYMENT_RELEASED_TOPIC = event_topic(
+    "PaymentReleased(bytes32,address,uint256,uint256)"
+)
+PAYMENT_REFUNDED_TOPIC = event_topic(
+    "PaymentRefunded(bytes32,address,uint256)"
+)
+
+FLOW_VALUES = {
+    PaymentFlow.QR: 0,
+    PaymentFlow.LINK: 1,
+    PaymentFlow.REMITTANCE: 2,
+}
+
+
+def memo_hash(memo: str | None) -> str:
+    return "0x" + keccak(text=memo or "").hex()
+
+
+def expires_at_unix(expires_at: datetime) -> int:
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    return int(expires_at.timestamp())
+
+
+@dataclass(frozen=True)
+class EscrowPaymentState:
+    payer: str
+    receiver: str
+    amount: int
+    fee: int
+    expires_at: int
+    memo_hash: str
+    flow: int
+    status: int
 
 
 @dataclass(frozen=True)
@@ -140,7 +197,179 @@ class ChainGateway:
     def verify_payment_funding(self, payment: PaymentIntent, tx_hash: str | None) -> bool:
         if self.settings.simulate_chain:
             return True
+        receipt = self._receipt_or_raise(tx_hash)
+        if not self._has_payment_funded(receipt, payment):
+            return False
+        if payment.auto_release and not self._has_payment_released(receipt, payment):
+            return False
+        return self._payment_state_matches(payment, allowed_statuses={1, 2})
+
+    def verify_payment_release(self, payment: PaymentIntent, tx_hash: str | None) -> bool:
+        if self.settings.simulate_chain:
+            return True
+        receipt = self._receipt_or_raise(tx_hash)
+        return self._has_payment_released(receipt, payment) and self._payment_state_matches(
+            payment, allowed_statuses={2}
+        )
+
+    def verify_payment_refund(self, payment: PaymentIntent, tx_hash: str | None) -> bool:
+        if self.settings.simulate_chain:
+            return True
+        receipt = self._receipt_or_raise(tx_hash)
+        return self._has_payment_refunded(receipt, payment) and self._payment_state_matches(
+            payment, allowed_statuses={3}
+        )
+
+    def _receipt_or_raise(self, tx_hash: str | None) -> dict:
+        if not tx_hash:
+            raise ValueError("tx_hash_required")
+        if self.settings.escrow_contract_address.lower() == ZERO_ADDRESS:
+            raise ValueError("escrow_contract_not_configured")
+        receipt = self._rpc("eth_getTransactionReceipt", [tx_hash])
+        if not receipt:
+            raise ValueError("tx_not_found")
+        if int(str(receipt.get("status", "0x0")), 16) != 1:
+            raise ValueError("tx_failed")
+        return receipt
+
+    def _rpc(self, method: str, params: list) -> dict | None:
+        payload = json.dumps(
+            {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+        ).encode()
+        request = Request(
+            self.settings.kaia_rpc_url,
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urlopen(request, timeout=20) as response:
+            body = json.loads(response.read().decode())
+        if body.get("error"):
+            raise ValueError(f"rpc_error:{body['error'].get('message', 'unknown')}")
+        return body.get("result")
+
+    def _has_payment_funded(self, receipt: dict, payment: PaymentIntent) -> bool:
+        payment_topic = (payment.escrow_reference or "").lower()
+        payer_topic = topic_address(self._expected_payer_address(payment))
+        receiver_topic = topic_address(payment.receiver_address)
+        amount = usdt_units(payment.amount_usdt)
+        fee = usdt_units(payment.fee_usdt)
+        flow_value = FLOW_VALUES[payment.flow_type]
+        for log in receipt.get("logs", []):
+            if log.get("address", "").lower() != self.settings.escrow_contract_address.lower():
+                continue
+            topics = [topic.lower() for topic in log.get("topics", [])]
+            if len(topics) < 4:
+                continue
+            if topics[0] != PAYMENT_FUNDED_TOPIC.lower():
+                continue
+            if topics[1] != payment_topic:
+                continue
+            if topics[2] != payer_topic:
+                continue
+            if topics[3] != receiver_topic:
+                continue
+            data_values = self._decode_uints(log.get("data", "0x"), 3)
+            if data_values == [amount, fee, flow_value]:
+                return True
         return False
+
+    def _has_payment_released(self, receipt: dict, payment: PaymentIntent) -> bool:
+        payment_topic = (payment.escrow_reference or "").lower()
+        receiver_topic = topic_address(payment.receiver_address)
+        amount = usdt_units(payment.amount_usdt)
+        fee = usdt_units(payment.fee_usdt)
+        for log in receipt.get("logs", []):
+            if log.get("address", "").lower() != self.settings.escrow_contract_address.lower():
+                continue
+            topics = [topic.lower() for topic in log.get("topics", [])]
+            if len(topics) < 3:
+                continue
+            if topics[0] != PAYMENT_RELEASED_TOPIC.lower():
+                continue
+            if topics[1] != payment_topic:
+                continue
+            if topics[2] != receiver_topic:
+                continue
+            data_values = self._decode_uints(log.get("data", "0x"), 2)
+            if data_values == [amount, fee]:
+                return True
+        return False
+
+    def _has_payment_refunded(self, receipt: dict, payment: PaymentIntent) -> bool:
+        payment_topic = (payment.escrow_reference or "").lower()
+        payer_topic = topic_address(self._expected_payer_address(payment))
+        total_refund = usdt_units(payment.total_usdt)
+        for log in receipt.get("logs", []):
+            if log.get("address", "").lower() != self.settings.escrow_contract_address.lower():
+                continue
+            topics = [topic.lower() for topic in log.get("topics", [])]
+            if len(topics) < 3:
+                continue
+            if topics[0] != PAYMENT_REFUNDED_TOPIC.lower():
+                continue
+            if topics[1] != payment_topic:
+                continue
+            if topics[2] != payer_topic:
+                continue
+            data_values = self._decode_uints(log.get("data", "0x"), 1)
+            if data_values == [total_refund]:
+                return True
+        return False
+
+    def _payment_state_matches(self, payment: PaymentIntent, allowed_statuses: set[int]) -> bool:
+        state = self._fetch_payment_state(payment)
+        expected_payer = self._expected_payer_address(payment).lower()
+        return (
+            state.payer.lower() == expected_payer
+            and state.receiver.lower() == payment.receiver_address.lower()
+            and state.amount == usdt_units(payment.amount_usdt)
+            and state.fee == usdt_units(payment.fee_usdt)
+            and state.expires_at == expires_at_unix(payment.expires_at)
+            and state.memo_hash.lower() == memo_hash(payment.memo).lower()
+            and state.flow == FLOW_VALUES[payment.flow_type]
+            and state.status in allowed_statuses
+        )
+
+    def _fetch_payment_state(self, payment: PaymentIntent) -> EscrowPaymentState:
+        if not payment.escrow_reference:
+            raise ValueError("payment_id_bytes32_missing")
+        selector = keccak(text="payments(bytes32)")[:4].hex()
+        payment_id = payment.escrow_reference.lower().removeprefix("0x").rjust(64, "0")
+        result = self._rpc(
+            "eth_call",
+            [{"to": self.settings.escrow_contract_address, "data": f"0x{selector}{payment_id}"}, "latest"],
+        )
+        if not result or result == "0x":
+            raise ValueError("payment_state_not_found")
+        words = self._decode_words(result, 8)
+        return EscrowPaymentState(
+            payer="0x" + words[0][-40:],
+            receiver="0x" + words[1][-40:],
+            amount=int(words[2], 16),
+            fee=int(words[3], 16),
+            expires_at=int(words[4], 16),
+            memo_hash="0x" + words[5],
+            flow=int(words[6], 16),
+            status=int(words[7], 16),
+        )
+
+    def _expected_payer_address(self, payment: PaymentIntent) -> str:
+        if payment.sender and payment.sender.wallet_address:
+            return payment.sender.wallet_address
+        raise ValueError("sender_wallet_not_configured")
+
+    def _decode_uints(self, data: str, count: int) -> list[int]:
+        raw = data.removeprefix("0x")
+        if len(raw) < 64 * count:
+            return []
+        return [int(raw[i * 64 : (i + 1) * 64], 16) for i in range(count)]
+
+    def _decode_words(self, data: str, count: int) -> list[str]:
+        raw = data.removeprefix("0x")
+        if len(raw) < 64 * count:
+            raise ValueError("bad_contract_state")
+        return [raw[i * 64 : (i + 1) * 64] for i in range(count)]
 
 
 class PaymentService:
@@ -199,16 +428,27 @@ class PaymentService:
         )
         assert receiver is not None
 
+        auto_release = bool(request.auto_release or flow == PaymentFlow.QR)
+        expires_at = utc_now() + timedelta(minutes=30)
+        escrow_reference = self.chain.escrow_reference(payment_id)
         qr_payload = {
             "network": "kaia-kairos",
             "chainId": self.settings.kaia_chain_id,
             "token": "USDT",
+            "tokenContract": self.settings.usdt_contract_address,
+            "escrowContract": self.settings.escrow_contract_address,
             "amount": quote["amount_usdt"],
+            "fee": quote["fee_usdt"],
             "receiver": receiver,
             "paymentId": payment_id,
+            "paymentIdBytes32": escrow_reference,
+            "expiresAt": expires_at.isoformat(),
+            "expiresAtUnix": expires_at_unix(expires_at),
+            "memoHash": memo_hash(request.memo),
+            "flow": FLOW_VALUES[flow],
+            "autoRelease": auto_release,
+            "contractMethod": "createPayment(bytes32,address,uint256,uint256,uint64,bytes32,uint8,bool)",
         }
-
-        auto_release = bool(request.auto_release or flow == PaymentFlow.QR)
         payment = PaymentIntent(
             id=payment_id,
             flow_type=flow,
@@ -230,8 +470,8 @@ class PaymentService:
             auto_release=auto_release,
             risk_decision=risk.decision,
             risk_flags=risk.flags,
-            escrow_reference=self.chain.escrow_reference(payment_id),
-            expires_at=utc_now() + timedelta(minutes=30),
+            escrow_reference=escrow_reference,
+            expires_at=expires_at,
         )
         self.session.add(payment)
         self._ledger(payment, "intent_created", "system", Decimal("0"), "Payment intent opened")
@@ -250,8 +490,9 @@ class PaymentService:
             self.session.commit()
             raise ValueError("payment_expired")
 
+        self._assert_tx_unused(tx_hash, payment.id)
         if not self.chain.verify_payment_funding(payment, tx_hash):
-            raise NotImplementedError("chain_event_verification_required")
+            raise ValueError("payment_funding_event_not_found")
 
         payment.status = PaymentStatus.FUNDED
         payment.paid_at = now
@@ -261,13 +502,13 @@ class PaymentService:
         self._ledger(payment, "fee_accrual", "fee_treasury", payment.fee_usdt, "Fee accrued")
 
         if payment.auto_release:
-            self._release(payment)
+            self._release(payment, tx_hash)
 
         self.session.commit()
         self.session.refresh(payment)
         return payment
 
-    def release(self, payment_id: str) -> PaymentIntent:
+    def release(self, payment_id: str, tx_hash: str | None = None) -> PaymentIntent:
         payment = self._get_payment(payment_id)
         if payment.status != PaymentStatus.FUNDED:
             raise ValueError("payment_not_funded")
@@ -275,18 +516,23 @@ class PaymentService:
             payment.status = PaymentStatus.EXPIRED
             self.session.commit()
             raise ValueError("payment_expired")
-        if not self.settings.simulate_chain:
-            raise NotImplementedError("contract_relayer_required")
-        self._release(payment)
+        self._assert_tx_unused(tx_hash, payment.id)
+        if not self.chain.verify_payment_release(payment, tx_hash):
+            raise ValueError("payment_release_event_not_found")
+        self._release(payment, tx_hash)
         self.session.commit()
         self.session.refresh(payment)
         return payment
 
-    def refund(self, payment_id: str) -> PaymentIntent:
+    def refund(self, payment_id: str, tx_hash: str | None = None) -> PaymentIntent:
         payment = self._get_payment(payment_id)
         if payment.status != PaymentStatus.FUNDED:
             raise ValueError("payment_not_refundable")
+        self._assert_tx_unused(tx_hash, payment.id)
+        if not self.chain.verify_payment_refund(payment, tx_hash):
+            raise ValueError("payment_refund_event_not_found")
         payment.status = PaymentStatus.REFUNDED
+        payment.refund_tx_hash = tx_hash
         self._ledger(payment, "refund", "sender_wallet", payment.total_usdt, "Payment refunded")
         self.session.commit()
         self.session.refresh(payment)
@@ -318,6 +564,8 @@ class PaymentService:
             "risk_flags": payment.risk_flags,
             "escrow_reference": payment.escrow_reference,
             "tx_hash": payment.tx_hash,
+            "release_tx_hash": payment.release_tx_hash,
+            "refund_tx_hash": payment.refund_tx_hash,
             "created_at": payment.created_at.isoformat(),
             "paid_at": payment.paid_at.isoformat() if payment.paid_at else None,
             "released_at": payment.released_at.isoformat() if payment.released_at else None,
@@ -381,9 +629,10 @@ class PaymentService:
             "success_criterion_met": avg_fee_pct < Decimal("0.5") if released else True,
         }
 
-    def _release(self, payment: PaymentIntent) -> None:
+    def _release(self, payment: PaymentIntent, tx_hash: str | None = None) -> None:
         payment.status = PaymentStatus.RELEASED
         payment.released_at = utc_now()
+        payment.release_tx_hash = tx_hash
         self._ledger(
             payment,
             "receiver_credit",
@@ -430,6 +679,22 @@ class PaymentService:
         if payment is None:
             raise LookupError("payment_not_found")
         return payment
+
+    def _assert_tx_unused(self, tx_hash: str | None, payment_id: str) -> None:
+        if not tx_hash:
+            return
+        existing = self.session.scalar(
+            select(PaymentIntent).where(
+                PaymentIntent.id != payment_id,
+                or_(
+                    PaymentIntent.tx_hash == tx_hash,
+                    PaymentIntent.release_tx_hash == tx_hash,
+                    PaymentIntent.refund_tx_hash == tx_hash,
+                ),
+            )
+        )
+        if existing is not None:
+            raise ValueError("tx_hash_already_used")
 
     def _ledger(
         self,

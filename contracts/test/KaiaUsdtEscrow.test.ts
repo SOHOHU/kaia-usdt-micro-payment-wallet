@@ -7,11 +7,11 @@ describe("KaiaUsdtEscrow", function () {
   async function deployFixture() {
     const [owner, payer, receiver, treasury, blockedReceiver] = await ethers.getSigners();
     const MockUSDT = await ethers.getContractFactory("MockUSDT");
-    const token = await MockUSDT.deploy();
+    const token = (await MockUSDT.deploy()) as any;
     await token.waitForDeployment();
 
     const Escrow = await ethers.getContractFactory("KaiaUsdtEscrow");
-    const escrow = await Escrow.deploy(await token.getAddress(), treasury.address, 100);
+    const escrow = (await Escrow.deploy(await token.getAddress(), treasury.address, 100)) as any;
     await escrow.waitForDeployment();
 
     await token.mint(payer.address, usdt("1000"));

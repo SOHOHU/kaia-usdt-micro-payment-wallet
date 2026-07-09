@@ -1,11 +1,13 @@
-import type { Beneficiary, Corridor, DemoUser, FlowType, Metrics, Payment, Quote } from "./types";
+import type { AppConfig, Beneficiary, Corridor, DemoUser, FlowType, Metrics, Payment, Quote } from "./types";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "";
+const API_KEY = import.meta.env.VITE_API_KEY || "";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, {
     headers: {
       "Content-Type": "application/json",
+      ...(API_KEY ? { "X-API-Key": API_KEY } : {}),
       ...(init?.headers || {})
     },
     ...init
@@ -19,6 +21,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  config: () => request<AppConfig>("/api/config"),
   demoUser: () => request<DemoUser>("/api/users/demo"),
   beneficiaries: () => request<Beneficiary[]>("/api/beneficiaries"),
   corridors: () => request<Corridor[]>("/api/corridors"),
@@ -49,19 +52,19 @@ export const api = {
       method: "POST",
       body: JSON.stringify(input)
     }),
-  payPayment: (id: string) =>
+  payPayment: (id: string, txHash?: string) =>
     request<Payment>(`/api/payments/${id}/pay`, {
       method: "POST",
-      body: JSON.stringify({})
+      body: JSON.stringify({ tx_hash: txHash })
     }),
-  releasePayment: (id: string) =>
+  releasePayment: (id: string, txHash?: string) =>
     request<Payment>(`/api/payments/${id}/release`, {
       method: "POST",
-      body: JSON.stringify({})
+      body: JSON.stringify({ tx_hash: txHash })
     }),
-  refundPayment: (id: string) =>
+  refundPayment: (id: string, txHash?: string) =>
     request<Payment>(`/api/payments/${id}/refund`, {
       method: "POST",
-      body: JSON.stringify({})
+      body: JSON.stringify({ tx_hash: txHash })
     })
 };

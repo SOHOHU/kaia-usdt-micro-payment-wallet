@@ -27,4 +27,4 @@
 
 Payment statuses are `PENDING`, `FUNDED`, `RELEASED`, `REFUNDED`, `EXPIRED`, and `FAILED`.
 
-`POST /api/payments/{payment_id}/pay` is a simulation helper when `SIMULATE_CHAIN=true`. With `SIMULATE_CHAIN=false`, the backend refuses unverified tx hashes until a chain-event verifier/relayer is configured.
+`POST /api/payments/{payment_id}/pay`, `/release`, and `/refund` accept `{ "tx_hash": "0x..." }`. With `SIMULATE_CHAIN=true`, the tx hash may be omitted for local demos. With `SIMULATE_CHAIN=false`, the backend checks the tx receipt, escrow event topics/data, payer/receiver, amount, fee, flow, expiry, memo hash, and `payments(bytes32)` state before mutating the ledger.

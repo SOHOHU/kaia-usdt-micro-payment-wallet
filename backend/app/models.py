@@ -106,6 +106,8 @@ class PaymentIntent(Base):
     risk_flags: Mapped[list[str]] = mapped_column(JSON, default=list)
     escrow_reference: Mapped[str | None] = mapped_column(String(80))
     tx_hash: Mapped[str | None] = mapped_column(String(80))
+    release_tx_hash: Mapped[str | None] = mapped_column(String(80))
+    refund_tx_hash: Mapped[str | None] = mapped_column(String(80))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
     paid_at: Mapped[datetime | None] = mapped_column(DateTime)
     released_at: Mapped[datetime | None] = mapped_column(DateTime)

@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-interface IERC20 {
-    function transfer(address to, uint256 amount) external returns (bool);
-    function transferFrom(address from, address to, uint256 amount) external returns (bool);
-}
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+import {Ownable2Step} from "@openzeppelin/contracts/access/Ownable2Step.sol";
+import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 
-contract KaiaUsdtEscrow {
+contract KaiaUsdtEscrow is Ownable2Step, Pausable, ReentrancyGuard {
+    using SafeERC20 for IERC20;
+
     enum Flow {
         QR,
         LINK,
@@ -34,19 +38,14 @@ contract KaiaUsdtEscrow {
     uint16 public constant MAX_FEE_BPS = 100;
 
     IERC20 public immutable usdt;
-    address public owner;
     address public feeTreasury;
     uint16 public maxFeeBps;
-    bool public paused;
-    uint256 private locked;
 
     mapping(address => bool) public receiverAllowlist;
     mapping(bytes32 => Payment) public payments;
 
-    event OwnershipTransferred(address indexed oldOwner, address indexed newOwner);
     event FeeConfigUpdated(address indexed feeTreasury, uint16 maxFeeBps);
     event ReceiverAllowlistUpdated(address indexed receiver, bool allowed);
-    event Paused(bool paused);
     event PaymentFunded(
         bytes32 indexed paymentId,
         address indexed payer,
@@ -58,44 +57,22 @@ contract KaiaUsdtEscrow {
     event PaymentReleased(bytes32 indexed paymentId, address indexed receiver, uint256 amount, uint256 fee);
     event PaymentRefunded(bytes32 indexed paymentId, address indexed payer, uint256 totalRefund);
 
-    modifier onlyOwner() {
-        require(msg.sender == owner, "not owner");
-        _;
-    }
-
-    modifier nonReentrant() {
-        require(locked == 0, "reentrant");
-        locked = 1;
-        _;
-        locked = 0;
-    }
-
-    modifier whenNotPaused() {
-        require(!paused, "paused");
-        _;
-    }
-
-    constructor(IERC20 usdt_, address feeTreasury_, uint16 maxFeeBps_) {
+    constructor(IERC20 usdt_, address feeTreasury_, uint16 maxFeeBps_) Ownable(msg.sender) {
         require(address(usdt_) != address(0), "zero token");
         require(feeTreasury_ != address(0), "zero treasury");
         require(maxFeeBps_ <= MAX_FEE_BPS, "fee too high");
         usdt = usdt_;
-        owner = msg.sender;
         feeTreasury = feeTreasury_;
         maxFeeBps = maxFeeBps_;
-        emit OwnershipTransferred(address(0), msg.sender);
         emit FeeConfigUpdated(feeTreasury_, maxFeeBps_);
     }
 
-    function transferOwnership(address newOwner) external onlyOwner {
-        require(newOwner != address(0), "zero owner");
-        emit OwnershipTransferred(owner, newOwner);
-        owner = newOwner;
-    }
-
     function setPaused(bool paused_) external onlyOwner {
-        paused = paused_;
-        emit Paused(paused_);
+        if (paused_) {
+            _pause();
+        } else {
+            _unpause();
+        }
     }
 
     function setFeeConfig(address feeTreasury_, uint16 maxFeeBps_) external onlyOwner {
@@ -160,7 +137,7 @@ contract KaiaUsdtEscrow {
         Payment storage payment = payments[paymentId];
         require(payment.status == Status.FUNDED, "not funded");
         require(block.timestamp < payment.expiresAt, "expired");
-        require(msg.sender == owner || msg.sender == payment.receiver, "not releaser");
+        require(msg.sender == owner() || msg.sender == payment.receiver, "not releaser");
         _release(paymentId);
     }
 
@@ -197,10 +174,10 @@ contract KaiaUsdtEscrow {
     }
 
     function _safeTransfer(address to, uint256 amount) internal {
-        require(usdt.transfer(to, amount), "transfer failed");
+        usdt.safeTransfer(to, amount);
     }
 
     function _safeTransferFrom(address from, address to, uint256 amount) internal {
-        require(usdt.transferFrom(from, to, amount), "transferFrom failed");
+        usdt.safeTransferFrom(from, to, amount);
     }
 }
